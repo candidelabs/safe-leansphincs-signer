@@ -102,16 +102,24 @@ abstract contract Erc4337Test is SignerTest {
     uint256 internal lastUserOpGasUsed;
 
     function setUp() public virtual {
+        _deployAll();
+    }
+
+    function _deployAll() internal {
         safeSingleton = _create(_safeCode("Safe"), "");
         proxyFactory = ISafeProxyFactory(_create(_safeCode("SafeProxyFactory"), ""));
         multiSend = IMultiSend(_create(_safeCode("MultiSend"), ""));
-        entryPoint = IEntryPoint(_create(_erc4337Code("EntryPoint"), ""));
+        entryPoint = IEntryPoint(_deployEntryPoint());
         module = ISafe4337Module(_create(_erc4337Code("Safe4337Module"), abi.encode(entryPoint)));
         moduleSetup = ISafeModuleSetup(_create(_erc4337Code("SafeModuleSetup"), ""));
 
         verifier = new LeanSphincs();
         signerFactory = new SafeLeanSphincsSignerFactory();
         sharedSigner = new SafeLeanSphincsSharedSigner();
+    }
+
+    function _deployEntryPoint() internal virtual returns (address) {
+        return _create(_erc4337Code("EntryPoint"), "");
     }
 
     /// The creation code of a contract of the official builds of the EntryPoint v0.7 (the npm package

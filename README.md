@@ -59,15 +59,22 @@ safe.setup(owners, 1, address(sharedSigner), abi.encodeCall(sharedSigner.configu
   instances of the shared signer (each has its own slots).
 - `configure` can be called again, by a Safe transaction that `DELEGATECALL`s it, to rotate the key: a key must not
   sign more than its limit (below).
-- It is tested through the EntryPoint v0.7 with the Safe4337Module v0.3.0, a Safe 1.5.0 created by its first user
-  operation included; not against a bundler's validation rules (ERC-7562).
+- It is tested through the EntryPoint v0.7 with the Safe4337Module v0.3.0, and against the Voltaire bundler, which
+  accepts the user operation that creates a Safe 1.5.0 owned by it (`test/bundler/run.sh`).
 
 ### The precompile (presumed)
 
 A signature is first checked with the precompile, if one is configured, and then, if the precompile does not accept,
-with the fallback verifier contract, if one is configured. A signer that names both works today through the fallback
-and starts to use the precompile, at the same address, on the day the chain enables it. An invalid signature is
-checked by both: an absent precompile and one that rejects look the same.
+with the fallback verifier contract, if one is configured. A signer that names both verifies today through the
+fallback and starts to use the precompile, at the same address, on the day the chain enables it. An invalid signature
+is checked by both: an absent precompile and one that rejects look the same.
+
+> [!WARNING]
+> **A signer that names a precompile that does not exist yet is refused by ERC-4337 bundlers**, fallback verifier
+> or not: its validation calls an address without code, which the validation rules forbid (ERC-7562, OP-041). The
+> Voltaire bundler answers `illegal call to undeployed contract` (`test/bundler/run.sh` checks it). Such a signer works in Safe transactions, and through the EntryPoint itself,
+> but not through a bundler that enforces the rules, until the precompile exists or bundlers know its address as
+> one. For use with ERC-4337 today, configure the fallback verifier alone.
 
 > [!IMPORTANT]
 > **No leanSPHINCS precompile is specified yet: its interface here is a presumption**, written in one place,
@@ -161,7 +168,7 @@ The suite follows the one of the passkey module, in Foundry:
 | `test/SafeLeanSphincsSharedSigner.t.sol`          | The shared signer: its configuration in the Safe's storage, `configure`, verification.                       |
 | `test/libraries/LeanSphincsLib.t.sol`             | The library: every configuration of the verifiers, the input of the precompile.                              |
 | `test/4337/Safe4337Module.t.sol`                  | User operations of new and existing Safes, through the EntryPoint, for both kinds of signer.                 |
-| `test/userstories/*.t.sol`                        | Creating a Safe, Safe transactions, user operations, a paymaster, rotating the owner, the deterministic addresses of signers and Safes, offchain verification. |
+| `test/userstories/*.t.sol`                        | Creating a key, creating a Safe, Safe transactions, user operations, a paymaster, rotating the owner, the deterministic addresses of signers and Safes, offchain verification. |
 | `test/GasBenchmarking.t.sol`                      | The gas of creating a signer, of verifying, of a Safe transaction and of user operations.                    |
 | `test/LeanSphincsSigner.t.sol`                    | The signer of the tests itself, against the reference verifier.                                              |
 
@@ -177,9 +184,33 @@ v0.3.0 and the `VerifyingPaymaster` sample are deployed from the creation code o
 `@account-abstraction/contracts@0.7.0` and `@safe-global/safe-4337@0.3.0`), so the tests do not depend on how those
 sources compile with this project's compiler settings.
 
-**What the tests do not check:** the validation rules that a bundler enforces on a user operation (ERC-7562: the
-opcodes and the storage its validation may use). The passkey module checks those with a local bundler; here the
-operations only go through the EntryPoint.
+### Tests against a local bundler
+
+The Foundry tests run user operations through the EntryPoint, which does not check the validation rules that
+bundlers enforce (ERC-7562: the opcodes and the storage that the validation of a user operation may use). As the
+passkey module does with a local bundler, `test/bundler/run.sh` checks those, with the
+[Voltaire](https://github.com/candidelabs/voltaire) bundler (v3.1.3, not in its `--unsafe` mode) on a local geth
+chain, both in Docker:
+
+```sh
+test/bundler/run.sh     # needs Docker, Foundry, curl and python3
+```
+
+It deploys the contracts, has `test/bundler/UserOp.s.sol` sign each user operation (with the signer of the tests),
+sends it to the bundler with `eth_sendUserOperation`, and waits for its receipt:
+
+| Scenario                   | User operation                                                                        | Bundler  |
+| -------------------------- | ------------------------------------------------------------------------------------- | -------- |
+| `signer-new-safe`          | creates a Safe owned by a signer of the factory that exists already                   | includes |
+| `signer-existing-safe`     | the next operation of that Safe                                                        | includes |
+| `shared-signer-new-safe`   | creates a Safe owned by the shared signer, nothing existing before                     | includes |
+| `signer-not-deployed`      | creates a Safe owned by a signer of the factory that does not exist                    | refuses  |
+| `signer-absent-precompile` | creates a Safe owned by a signer that names a precompile that does not exist           | refuses  |
+
+The bundler prices the calldata of a user operation at the floor of EIP-7623, which a 5646-byte signature makes the
+larger part of its cost: it asks for a `preVerificationGas` of at least 210,102 for the smallest of these operations
+(the scenarios set 400,000). The chain is `ethereum/client-go:stable`, whatever geth is current, not a pinned
+version; the image of the bundler is built for `linux/amd64`.
 
 ### Signing
 
@@ -198,7 +229,8 @@ the reference signer: `message.json` signs `keccak256("Safe leanSPHINCS signer t
 
 ## Not included
 
-Relative to the passkey module: no Hardhat / TypeScript tooling, and no tests against a local bundler.
+Relative to the passkey module: no Hardhat / TypeScript tooling (the tests are Foundry's, and a shell script for the
+local bundler).
 
 ## License
 

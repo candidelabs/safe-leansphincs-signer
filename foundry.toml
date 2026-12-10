@@ -4,6 +4,7 @@ test = "test"
 script = "script"
 out = "build/out"
 cache_path = "build/cache"
+broadcast = "build/broadcast"
 libs = ["lib"]
 # The compiler settings are the ones the leanSPHINCS verifier is generated and gas-measured with upstream
 # (ethereum/lean-sphincs, evm/foundry.toml), so `contracts/verifiers/LeanSphincs.sol` builds to the same bytecode.
@@ -14,7 +15,7 @@ via_ir = true
 evm_version = "cancun"
 # the tests sign with a leanSPHINCS signer in Solidity (test/utils/LeanSphincsSigner.sol), some 100 million gas a signature
 gas_limit = "18446744073709551615"
-fs_permissions = [{ access = "read", path = "./test/fixtures" }]
+fs_permissions = [{ access = "read", path = "./test/fixtures" }, { access = "read-write", path = "./build/bundler" }]
 
 [fuzz]
 runs = 256
