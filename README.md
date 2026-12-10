@@ -17,6 +17,7 @@ verification replaced by the leanSPHINCS reference EVM verifier.
 | [`SafeLeanSphincsSignerFactory`](contracts/SafeLeanSphincsSignerFactory.sol) | `SafeWebAuthnSignerFactory`   | Creates signers at deterministic (CREATE2) addresses, and verifies signatures for a signer that is not deployed yet.          |
 | [`SafeLeanSphincsSignerProxy`](contracts/SafeLeanSphincsSignerProxy.sol)     | `SafeWebAuthnSignerProxy`     | The signer: a 236-byte proxy that holds the configuration as immutables and appends it to the calldata it forwards.           |
 | [`SafeLeanSphincsSignerSingleton`](contracts/SafeLeanSphincsSignerSingleton.sol) | `SafeWebAuthnSignerSingleton` | The implementation behind every proxy: ERC-1271 `isValidSignature` (both the `bytes32` and the legacy `bytes` versions).   |
+| [`SafeLeanSphincsSharedSigner`](contracts/4337/SafeLeanSphincsSharedSigner.sol) | `SafeWebAuthnSharedSigner` | One signer for every Safe, configured in the Safe's own storage: for a Safe created by its first ERC-4337 user operation. |
 | [`LeanSphincsLib`](contracts/libraries/LeanSphincsLib.sol)                   | `WebAuthn` / `P256`           | Calls the precompile, then the fallback verifier; one that reverts, has no code or returns anything but `1` does not accept.  |
 | [`LeanSphincs`](contracts/verifiers/LeanSphincs.sol)                         | the fallback P-256 verifier   | The upstream reference verifier, **unchanged** (see below): the fallback verifier.                                           |
 
@@ -35,6 +36,30 @@ address signer = factory.createSigner(publicSeed, root, LeanSphincsLib.Verifiers
 
 To sign for the Safe, the owner's signature is a Safe *contract signature* (`v = 0`) whose data is the raw 5646-byte
 leanSPHINCS signature.
+
+### ERC-4337: the Safe created by its first user operation
+
+A user operation may create one contract during its validation, the account itself. A Safe whose first user
+operation has to be signed by a leanSPHINCS owner can therefore not have a signer of the factory as that owner, unless
+the signer exists already (anyone can create it beforehand, `createSigner` is permissionless).
+
+`SafeLeanSphincsSharedSigner` is the passkey module's answer, ported: a single contract, deployed once, that is the
+owner of every such Safe and reads the key of the Safe that calls it from that Safe's storage, which validation may
+read. The Safe writes the key in its `setup`, with a `DELEGATECALL` to `configure`:
+
+```solidity
+address[] memory owners = new address[](1);
+owners[0] = address(sharedSigner);
+safe.setup(owners, 1, address(sharedSigner), abi.encodeCall(sharedSigner.configure, (signer)), ...);
+// with an ERC-4337 module to enable as well: `to` is MultiSend, and `configure` one of its DELEGATECALLs
+```
+
+- The configuration takes three storage slots of the Safe, at `SIGNER_SLOT`: `publicSeed`, `root` and `verifiers`.
+- A shared signer stands for one key in a Safe. More leanSPHINCS owners are signers of the factory, or other
+  instances of the shared signer (each has its own slots).
+- `configure` can be called again, by a Safe transaction that `DELEGATECALL`s it, to rotate the key: a key must not
+  sign more than its limit (below).
+- It is tested with a Safe 1.5.0, not through an EntryPoint or against a bundler's validation rules.
 
 ### The precompile (presumed)
 
@@ -99,6 +124,7 @@ Measured by the tests (`forge test -vv`), warm accounts, execution only:
 | `LeanSphincs.verify` (upstream bound)                                    | ≤ 82,988 |
 | `isValidSignature(bytes32,bytes)` on a signer proxy, fallback verifier   | 85,685  |
 | `Safe.execTransaction` (Safe 1.5.0, one leanSPHINCS owner, ETH transfer) | 174,591 |
+| the same, the owner being the shared signer                              | 170,622 |
 
 The calldata of the 5646-byte signature costs far more than its verification: about 90,000 gas at 16 gas a byte,
 and more under a calldata floor price.
@@ -123,7 +149,7 @@ forge script script/Deploy.s.sol --rpc-url <url> --broadcast   # the verifier an
 ```
 
 The tests cover the factory, the proxy's forwarding of the configuration, both ERC-1271 entry points, rejection of
-tampered signatures, messages and keys, misbehaving verifiers, the precompile (a stand-in contract with the presumed
+tampered signatures, messages and keys, misbehaving verifiers, the shared signer, the precompile (a stand-in contract with the presumed
 interface, put at an arbitrary address) with and without a fallback, and a Safe 1.5.0 that executes a transaction
 signed with leanSPHINCS. The Safe is deployed from its official build (`test/fixtures/safe-1.5.0.json`, the creation
 code of `Safe` and `SafeProxy` from the npm package `@safe-global/safe-smart-account@1.5.0`, the code of the canonical
@@ -146,8 +172,7 @@ the test, which prints the hash to sign if the fixture is stale.
 
 ## Not included
 
-Relative to the passkey module: no `SafeWebAuthnSharedSigner` counterpart (a single shared signer whose configuration
-lives in the Safe's storage, for ERC-4337 account deployment), and no Hardhat / TypeScript tooling.
+Relative to the passkey module: no Hardhat / TypeScript tooling, and no tests through an ERC-4337 EntryPoint.
 
 ## License
 

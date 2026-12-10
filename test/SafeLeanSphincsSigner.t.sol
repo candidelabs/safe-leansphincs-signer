@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 pragma solidity 0.8.39;
 
-import {Test} from "forge-std/Test.sol";
-
 import {ISafeSignerFactory} from "../contracts/interfaces/ISafeSignerFactory.sol";
 import {ERC1271} from "../contracts/libraries/ERC1271.sol";
 import {LeanSphincsLib} from "../contracts/libraries/LeanSphincsLib.sol";
@@ -10,6 +8,7 @@ import {SafeLeanSphincsSignerFactory} from "../contracts/SafeLeanSphincsSignerFa
 import {SafeLeanSphincsSignerSingleton} from "../contracts/SafeLeanSphincsSignerSingleton.sol";
 import {LeanSphincs} from "../contracts/verifiers/LeanSphincs.sol";
 import {ISafe} from "./utils/ISafe.sol";
+import {SignerTest} from "./utils/SignerTest.sol";
 
 interface ISigner {
     function isValidSignature(bytes32 message, bytes calldata signature) external view returns (bytes4 magicValue);
@@ -69,17 +68,9 @@ contract MockLeanSphincsPrecompile {
     }
 }
 
-contract SafeLeanSphincsSignerTest is Test {
+contract SafeLeanSphincsSignerTest is SignerTest {
     /// Where the tests put the presumed precompile: no address is assigned to one yet.
     address internal constant PRECOMPILE = address(0x0b0b);
-
-    /// The keys and signatures are made by `script/sign.py` with the seed 0x5a5a...5a (32 bytes).
-    struct Fixture {
-        bytes32 message;
-        bytes18 publicSeed;
-        bytes18 root;
-        bytes signature;
-    }
 
     /// The preimage of the message of `test/fixtures/message.json`.
     bytes internal constant MESSAGE_DATA = "Safe leanSPHINCS signer test message";
@@ -94,32 +85,6 @@ contract SafeLeanSphincsSignerTest is Test {
         factory = new SafeLeanSphincsSignerFactory();
         fixture = _fixture("message");
         signer = ISigner(factory.createSigner(fixture.publicSeed, fixture.root, _fallbackOnly()));
-    }
-
-    function _fixture(string memory name) internal view returns (Fixture memory f) {
-        string memory json = vm.readFile(string.concat("test/fixtures/", name, ".json"));
-        f.message = vm.parseJsonBytes32(json, ".message");
-        f.publicSeed = bytes18(vm.parseJsonBytes(json, ".publicSeed"));
-        f.root = bytes18(vm.parseJsonBytes(json, ".root"));
-        f.signature = vm.parseJsonBytes(json, ".signature");
-    }
-
-    /// The creation code of a contract of the official Safe 1.5.0 build (the npm package safe-global/safe-smart-account 1.5.0).
-    function _safeCode(string memory name) internal view returns (bytes memory) {
-        return vm.parseJsonBytes(vm.readFile("test/fixtures/safe-1.5.0.json"), string.concat(".", name));
-    }
-
-    function _create(bytes memory code, bytes memory arguments) internal returns (address created) {
-        code = bytes.concat(code, arguments);
-        assembly ("memory-safe") {
-            created := create(0, add(code, 0x20), mload(code))
-        }
-        require(created != address(0), "the creation failed");
-    }
-
-    function _verifiers(address precompile, address fallbackVerifier) internal pure returns (LeanSphincsLib.Verifiers) {
-        require(uint160(precompile) <= type(uint16).max, "not a precompile address");
-        return LeanSphincsLib.Verifiers.wrap((uint176(uint160(precompile)) << 160) | uint160(fallbackVerifier));
     }
 
     /// The reference verifier contract, and no precompile.
