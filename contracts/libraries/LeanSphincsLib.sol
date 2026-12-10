@@ -55,7 +55,11 @@ library LeanSphincsLib {
             return false;
         }
 
+        // casting to 'uint160' is safe because the verifiers are 176 bits: 16 are left after the shift.
+        // forge-lint: disable-next-line(unsafe-typecast)
         address precompileVerifier = address(uint160(uint256(Verifiers.unwrap(verifiers)) >> 160));
+        // casting to 'uint160' is meant to truncate: the fallback verifier is the low 160 bits of the verifiers.
+        // forge-lint: disable-next-line(unsafe-typecast)
         address fallbackVerifier = address(uint160(Verifiers.unwrap(verifiers)));
         if (precompileVerifier != address(0)) {
             success = _staticcallVerifier(precompileVerifier, precompileInput(message, signature, publicSeed, root));

@@ -40,6 +40,9 @@ contract SafeLeanSphincsSignerProxy {
      * @param verifiers The leanSPHINCS verifiers used for signature verification.
      */
     constructor(address singleton, bytes18 publicSeed, bytes18 root, LeanSphincsLib.Verifiers verifiers) {
+        // The factory passes the singleton that it created. The check is in the constructor only: it adds nothing
+        // to the code of a signer.
+        require(singleton != address(0), "singleton is the zero address");
         _SINGLETON = singleton;
         _PUBLIC_SEED = publicSeed;
         _ROOT = root;

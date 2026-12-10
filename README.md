@@ -177,9 +177,9 @@ With the zero salt and this build (the compiler settings of `foundry.toml`):
 | Contract                         | Address                                      |
 | -------------------------------- | -------------------------------------------- |
 | `LeanSphincs`                    | `0x315d9f3663Cd6780e12e0bB9E833A389BF3a29Ec` |
-| `SafeLeanSphincsSignerFactory`   | `0x9C69DC3dA419A203D995fF64f907282970A3296c` |
-| `SafeLeanSphincsSignerSingleton` | `0xb3139C94787C795D9d2603f1ebc1Bd2041eD1A38` |
-| `SafeLeanSphincsSharedSigner`    | `0x89DCC3a449be536344bAcF8396f43410DCe5AAdC` |
+| `SafeLeanSphincsSignerFactory`   | `0xbF3bf2383a2bdc855fC8D46aFA67A43f18AC8291` |
+| `SafeLeanSphincsSignerSingleton` | `0xeA8b7f69A35FD9FbBC4f5daBe9bF52198313a6ab` |
+| `SafeLeanSphincsSharedSigner`    | `0xBB849d3140AA6e922a8982454244fC3dC92557da` |
 
 The addresses change with any change of the contracts or of the compiler settings: the dry run prints the current ones.
 

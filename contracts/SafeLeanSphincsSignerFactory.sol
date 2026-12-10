@@ -33,8 +33,9 @@ contract SafeLeanSphincsSignerFactory is ISafeSignerFactory {
      * @inheritdoc ISafeSignerFactory
      */
     function getSigner(bytes18 publicSeed, bytes18 root, LeanSphincsLib.Verifiers verifiers) public view override returns (address signer) {
+        // the creation code of a proxy followed by its constructor arguments, as CREATE2 hashes it
         bytes32 codeHash = keccak256(
-            abi.encodePacked(type(SafeLeanSphincsSignerProxy).creationCode, abi.encode(address(SINGLETON), publicSeed, root, verifiers))
+            bytes.concat(type(SafeLeanSphincsSignerProxy).creationCode, abi.encode(address(SINGLETON), publicSeed, root, verifiers))
         );
         signer = address(uint160(uint256(keccak256(abi.encodePacked(hex"ff", address(this), bytes32(0), codeHash)))));
     }
@@ -46,10 +47,12 @@ contract SafeLeanSphincsSignerFactory is ISafeSignerFactory {
         signer = getSigner(publicSeed, root, verifiers);
 
         if (_hasNoCode(signer)) {
+            // The event comes before the creation, and not after an external call: if the creation fails, the
+            // transaction reverts, and the event with it.
+            emit Created(signer, publicSeed, root, verifiers);
             SafeLeanSphincsSignerProxy created =
                 new SafeLeanSphincsSignerProxy{salt: bytes32(0)}(address(SINGLETON), publicSeed, root, verifiers);
             assert(address(created) == signer);
-            emit Created(signer, publicSeed, root, verifiers);
         }
     }
 
