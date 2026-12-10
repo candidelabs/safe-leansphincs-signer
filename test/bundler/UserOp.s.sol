@@ -153,9 +153,10 @@ contract UserOp is Erc4337Test {
             for (uint256 i = 0; i < factoryData.length; i++) {
                 factoryData[i] = initCode[20 + i];
             }
-            json = string.concat(
-                json, ',"factory":"', vm.toString(address(bytes20(initCode))), '","factoryData":"', vm.toString(factoryData), '"'
-            );
+            // the factory is the first 20 bytes of the `initCode`, which is longer
+            // forge-lint: disable-next-line(unsafe-typecast)
+            address factory = address(bytes20(initCode));
+            json = string.concat(json, ',"factory":"', vm.toString(factory), '","factoryData":"', vm.toString(factoryData), '"');
         }
         vm.writeFile("build/bundler/userop.json", string.concat(json, "}\n"));
         vm.writeFile("build/bundler/safe.txt", vm.toString(userOp.sender));

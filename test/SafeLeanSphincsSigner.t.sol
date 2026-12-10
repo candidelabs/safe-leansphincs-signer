@@ -210,7 +210,7 @@ contract SafeLeanSphincsSignerTest is SignerTest {
         address target = address(signer);
         (bool success, bytes memory result) = target.staticcall(data);
         assertTrue(success);
-        assertEq(bytes4(result), ERC1271.MAGIC_VALUE);
+        assertEq(abi.decode(result, (bytes4)), ERC1271.MAGIC_VALUE);
 
         uint256 used = gasleft();
         assembly ("memory-safe") {
@@ -229,7 +229,7 @@ contract SafeLeanSphincsSignerTest is SignerTest {
     function testFuzz_IsValidSignature_RejectsTamperedSignature(uint256 position, uint8 bit) public view {
         bytes memory signature = fixture.signature;
         position = bound(position, 0, signature.length - 1);
-        signature[position] ^= bytes1(uint8(1 << (bit % 8)));
+        signature[position] ^= bytes1(0x01) << (bit % 8);
         assertEq(signer.isValidSignature(fixture.message, signature), bytes4(0));
     }
 

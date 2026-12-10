@@ -51,6 +51,6 @@ contract LeanSphincsKeyCreationTest is Erc4337Test {
         (bool success, bytes memory result) =
             signer.staticcall(abi.encodeWithSignature("isValidSignature(bytes32,bytes)", f.message, f.signature));
         assertTrue(success);
-        assertEq(bytes4(result), ERC1271.MAGIC_VALUE);
+        assertEq(abi.decode(result, (bytes4)), ERC1271.MAGIC_VALUE);
     }
 }

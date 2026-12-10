@@ -28,6 +28,9 @@ library LeanSphincsSigner {
     uint256 private constant TOP_HEIGHT = 18;
     /// The height of a lower tree, and of the subtree of the top tree that a key of this signer keeps.
     uint256 private constant TREE_HEIGHT = 5;
+    /// The leaves of such a tree, and of a FORS tree: a tree is kept as a heap, the root at 1 and the leaves from here.
+    uint256 private constant TREE_LEAVES = 32;
+    uint256 private constant FORS_LEAVES = 1024;
 
     /// The 18 bytes of a hash value in a word.
     uint256 private constant VALUE = 0xffffffffffffffffffffffffffffffffffff0000000000000000000000000000;
@@ -72,10 +75,10 @@ library LeanSphincsSigner {
 
             // 14 more bytes than the signature: a value is written as a word
             signature = new bytes(SIGNATURE_LENGTH + 32);
-            uint256 at;
+            uint256 cursor;
             assembly ("memory-safe") {
                 mstore(signature, SIGNATURE_LENGTH)
-                at := add(signature, 0x20)
+                cursor := add(signature, 0x20)
             }
 
             // The randomizer: the first of R0, R0 + 1, ... whose digest lands in the leaves of the top tree that the
@@ -83,28 +86,28 @@ library LeanSphincsSigner {
             (uint256 digest, uint256 randomizer) = _digest(seed, hash, domain, root);
             // byte 23 of the digest gives the 5 low bits, the bytes 20 to 22 the 23 bits above them
             uint256 index = (((digest >> 72) & 0x7fffff) << 5) | ((digest >> 64) & 31);
-            at = _put(at, randomizer);
+            cursor = _put(cursor, randomizer);
 
             // FORS, under the leaf of the bottom layer
             uint256 message;
-            (at, message) = _forsSign(b, seed, index, digest, at);
+            (cursor, message) = _forsSign(b, seed, index, digest, cursor);
 
             // The three layers, bottom first: each one-time key signs the root of the tree below
             for (uint256 layer = 0; layer < 3; layer++) {
                 uint256 leaf = index & 31;
                 index >>= TREE_HEIGHT;
                 uint256 layerTree = (layer << 168) | (index << 104);
-                at = _wotsSign(b, seed, layerTree, leaf, message, at);
+                cursor = _wotsSign(b, seed, layerTree, leaf, message, cursor);
 
                 uint256[64] memory tree = layer == 2 ? top : _tree(b, seed, layerTree, ends);
                 for (uint256 z = 0; z < TREE_HEIGHT; z++) {
-                    at = _put(at, tree[(32 >> z) + ((leaf >> z) ^ 1)]);
+                    cursor = _put(cursor, tree[(TREE_LEAVES >> z) + ((leaf >> z) ^ 1)]);
                 }
                 message = tree[1];
             }
             // the rest of the path of the top tree: the surrogates
             for (uint256 z = TREE_HEIGHT + 1; z <= TOP_HEIGHT; z++) {
-                at = _put(at, _secret(seed, TOP_LAYER | SURROGATE | (z << 32)));
+                cursor = _put(cursor, _secret(seed, TOP_LAYER | SURROGATE | (z << 32)));
             }
         }
     }
@@ -155,12 +158,12 @@ library LeanSphincsSigner {
     }
 
     /// Writes a value of a signature, and returns where the next one goes.
-    function _put(uint256 at, uint256 value) private pure returns (uint256) {
+    function _put(uint256 cursor, uint256 value) private pure returns (uint256) {
         assembly ("memory-safe") {
-            mstore(at, value)
+            mstore(cursor, value)
         }
         unchecked {
-            return at + N;
+            return cursor + N;
         }
     }
 
@@ -219,7 +222,7 @@ library LeanSphincsSigner {
 
     /// The signature of `message` by the one-time key at `leaf`: the counter that makes the digits sum to the target,
     /// then each chain at its digit.
-    function _wotsSign(uint256 b, bytes32 seed, uint256 layerTree, uint256 leaf, uint256 message, uint256 at)
+    function _wotsSign(uint256 b, bytes32 seed, uint256 layerTree, uint256 leaf, uint256 message, uint256 cursor)
         private
         pure
         returns (uint256)
@@ -242,18 +245,18 @@ library LeanSphincsSigner {
                 if (sum == TARGET_SUM) break;
             }
             assembly ("memory-safe") {
-                mstore(at, shl(224, counter))
+                mstore(cursor, shl(224, counter))
             }
-            at += 4;
+            cursor += 4;
             for (uint256 i = 0; i < CHAINS; i++) {
                 uint256 v = _secret(seed, key | WOTS_PRF | (i << 32));
                 uint256 digit = (digits >> (252 - 4 * i)) & 15;
                 for (uint256 j = 0; j < digit; j++) {
                     v = _hash(b, key | (i << 32) | j, v);
                 }
-                at = _put(at, v);
+                cursor = _put(cursor, v);
             }
-            return at;
+            return cursor;
         }
     }
 
@@ -264,9 +267,9 @@ library LeanSphincsSigner {
                 tree[32 + leaf] = _wotsPublicKey(b, seed, layerTree, leaf, ends);
             }
             for (uint256 z = 1; z <= TREE_HEIGHT; z++) {
-                uint256 low = 32 >> (z - 1);
-                for (uint256 i = 0; i < (32 >> z); i++) {
-                    tree[(32 >> z) + i] = _hash(b, layerTree | TREE | (z << 32) | i, tree[low + 2 * i], tree[low + 2 * i + 1]);
+                uint256 low = TREE_LEAVES >> (z - 1);
+                for (uint256 i = 0; i < (TREE_LEAVES >> z); i++) {
+                    tree[(TREE_LEAVES >> z) + i] = _hash(b, layerTree | TREE | (z << 32) | i, tree[low + 2 * i], tree[low + 2 * i + 1]);
                 }
             }
         }
@@ -287,7 +290,7 @@ library LeanSphincsSigner {
 
     /// The FORS signature under the leaf `index` of the hypertree, and what it signs for the bottom one-time key: each
     /// of the 16 trees opens the secret that the digest picks, with its path.
-    function _forsSign(uint256 b, bytes32 seed, uint256 index, uint256 digest, uint256 at) private pure returns (uint256, uint256) {
+    function _forsSign(uint256 b, bytes32 seed, uint256 index, uint256 digest, uint256 cursor) private pure returns (uint256, uint256) {
         unchecked {
             uint256 key = ((index >> 5) << 104) | ((index & 31) << 64);
             uint256[] memory tree = new uint256[](2048);
@@ -298,9 +301,9 @@ library LeanSphincsSigner {
                     tree[1024 + j] = _hash(b, key | FORS_TREE | (first + j), _secret(seed, key | FORS_PRF | (first + j)));
                 }
                 for (uint256 z = 1; z <= FORS_HEIGHT; z++) {
-                    uint256 low = 1024 >> (z - 1);
-                    for (uint256 i = 0; i < (1024 >> z); i++) {
-                        tree[(1024 >> z) + i] = _hash(
+                    uint256 low = FORS_LEAVES >> (z - 1);
+                    for (uint256 i = 0; i < (FORS_LEAVES >> z); i++) {
+                        tree[(FORS_LEAVES >> z) + i] = _hash(
                             b, key | FORS_TREE | (z << 32) | ((c << (FORS_HEIGHT - z)) + i), tree[low + 2 * i], tree[low + 2 * i + 1]
                         );
                     }
@@ -308,9 +311,9 @@ library LeanSphincsSigner {
                 roots[c] = tree[1];
 
                 uint256 opened = (digest >> (246 - 10 * c)) & 1023;
-                at = _put(at, _secret(seed, key | FORS_PRF | (first + opened)));
+                cursor = _put(cursor, _secret(seed, key | FORS_PRF | (first + opened)));
                 for (uint256 z = 0; z < FORS_HEIGHT; z++) {
-                    at = _put(at, tree[(1024 >> z) + ((opened >> z) ^ 1)]);
+                    cursor = _put(cursor, tree[(FORS_LEAVES >> z) + ((opened >> z) ^ 1)]);
                 }
             }
             uint256 message;
@@ -321,7 +324,7 @@ library LeanSphincsSigner {
                 }
                 message := and(keccak256(b, add(40, mul(FORS_TREES, N))), VALUE)
             }
-            return (at, message);
+            return (cursor, message);
         }
     }
 }

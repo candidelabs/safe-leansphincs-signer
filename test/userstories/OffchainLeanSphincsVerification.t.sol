@@ -13,7 +13,7 @@ import {LeanSphincsSigner} from "../utils/LeanSphincsSigner.sol";
  *    to exist: it answers as the signer will.
  */
 contract OffchainLeanSphincsVerificationTest is Erc4337Test {
-    function test_VerifiesSignatureWithoutDeployedSigner() public {
+    function test_VerifiesSignatureWithoutDeployedSigner() public view {
         Key memory key = _key("user");
         bytes32 hash = keccak256("a challenge");
         bytes memory signature = LeanSphincsSigner.sign(key.seed, hash, LeanSphincsLib.MESSAGE_DOMAIN);
@@ -23,7 +23,7 @@ contract OffchainLeanSphincsVerificationTest is Erc4337Test {
         (bool success, bytes memory result) = address(signerFactory)
             .staticcall(abi.encodeCall(signerFactory.isValidSignatureForSigner, (hash, signature, key.publicSeed, key.root, _verifiers())));
         assertTrue(success);
-        assertEq(bytes4(result), ERC1271.MAGIC_VALUE);
+        assertEq(abi.decode(result, (bytes4)), ERC1271.MAGIC_VALUE);
         assertEq(_signerOf(key).code.length, 0);
 
         // another hash, or another key
@@ -45,7 +45,7 @@ contract OffchainLeanSphincsVerificationTest is Erc4337Test {
         (bool success, bytes memory result) =
             _createSigner(key).staticcall(abi.encodeWithSignature("isValidSignature(bytes32,bytes)", hash, signature));
         assertTrue(success);
-        assertEq(bytes4(result), before);
+        assertEq(abi.decode(result, (bytes4)), before);
         assertEq(before, ERC1271.MAGIC_VALUE);
     }
 }
