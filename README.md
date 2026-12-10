@@ -1,0 +1,155 @@
+# Safe leanSPHINCS Signer
+
+A post-quantum owner for [Safe](https://github.com/safe-global/safe-smart-account) accounts: an ERC-1271 signer
+contract that verifies [leanSPHINCS](https://github.com/ethereum/lean-sphincs) signatures (stateless, hash-based,
+Keccak-256 only). It follows the design of the Safe
+[passkey module](https://github.com/safe-fndn/safe-modules/tree/main/modules/passkey), with the WebAuthn / P-256
+verification replaced by the leanSPHINCS reference EVM verifier.
+
+> [!WARNING]
+> Not audited. leanSPHINCS itself is under audit upstream and may still change; a change of the scheme means a new
+> verifier, and so new signer addresses. Do not use in production.
+
+## Contracts
+
+| Contract                                                                    | Passkey counterpart           | Role                                                                                                                         |
+| --------------------------------------------------------------------------- | ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| [`SafeLeanSphincsSignerFactory`](contracts/SafeLeanSphincsSignerFactory.sol) | `SafeWebAuthnSignerFactory`   | Creates signers at deterministic (CREATE2) addresses, and verifies signatures for a signer that is not deployed yet.          |
+| [`SafeLeanSphincsSignerProxy`](contracts/SafeLeanSphincsSignerProxy.sol)     | `SafeWebAuthnSignerProxy`     | The signer: a 236-byte proxy that holds the configuration as immutables and appends it to the calldata it forwards.           |
+| [`SafeLeanSphincsSignerSingleton`](contracts/SafeLeanSphincsSignerSingleton.sol) | `SafeWebAuthnSignerSingleton` | The implementation behind every proxy: ERC-1271 `isValidSignature` (both the `bytes32` and the legacy `bytes` versions).   |
+| [`LeanSphincsLib`](contracts/libraries/LeanSphincsLib.sol)                   | `WebAuthn` / `P256`           | Calls the precompile, then the fallback verifier; one that reverts, has no code or returns anything but `1` does not accept.  |
+| [`LeanSphincs`](contracts/verifiers/LeanSphincs.sol)                         | the fallback P-256 verifier   | The upstream reference verifier, **unchanged** (see below): the fallback verifier.                                           |
+
+`base/SignatureValidator.sol` and `libraries/ERC1271.sol` are the passkey module's files, unchanged.
+
+A signer is configured by `(publicSeed, root, verifiers)`: the two 18-byte halves of the 36-byte leanSPHINCS public
+key (`P` and `root` upstream) and the verifiers to use. As with the passkey module's `P256.Verifiers`, `verifiers` is
+the packed `uint16(precompile) | uint160(fallback)` (a `uint176`), and it is part of the signer's address. No contract
+has storage, so the signers can be used in ERC-4337 validation.
+
+```solidity
+uint176 verifiers = (uint176(precompile) << 160) | uint160(address(leanSphincs));   // either may be 0, for none
+address signer = factory.createSigner(publicSeed, root, LeanSphincsLib.Verifiers.wrap(verifiers));
+// then make `signer` an owner of the Safe
+```
+
+To sign for the Safe, the owner's signature is a Safe *contract signature* (`v = 0`) whose data is the raw 5646-byte
+leanSPHINCS signature.
+
+### The precompile (presumed)
+
+A signature is first checked with the precompile, if one is configured, and then, if the precompile does not accept,
+with the fallback verifier contract, if one is configured. A signer that names both works today through the fallback
+and starts to use the precompile, at the same address, on the day the chain enables it. An invalid signature is
+checked by both: an absent precompile and one that rejects look the same.
+
+> [!IMPORTANT]
+> **No leanSPHINCS precompile is specified yet: its interface here is a presumption**, written in one place,
+> `LeanSphincsLib.precompileInput`. It is the `LEANSPHINCS_VERIFIER` of
+> [EIP-8141](https://eips.ethereum.org/EIPS/eip-8141) (frame transactions), whose input is `key || msg || signature`,
+> presuming that the EIP is the one that changes to match this scheme:
+>
+> | Presumed of EIP-8141                  | Its draft today                                   | Here                                                     |
+> | ------------------------------------- | ------------------------------------------------- | -------------------------------------------------------- |
+> | the parameters of ethereum/lean-sphincs | key 32 bytes, message 32, signature 7740          | key 36 (`publicSeed \|\| root`), message 36, signature 5646 |
+> | a 36-byte message ([lean-sphincs#63](https://github.com/ethereum/lean-sphincs/issues/63)) | a 32-byte signature hash | `hash \|\| MESSAGE_DOMAIN`                                 |
+> | contracts can call the verifier       | "claim-only": a `STATICCALL` to it fails          | a `STATICCALL` with the 5718-byte input, no selector      |
+> | it returns the 32-byte word `1` if valid | no return data is specified                    | anything else, or nothing, does not accept               |
+>
+> No precompile address is presumed: it is a parameter of each signer (the draft's `0x81a3` is a provisional devnet
+> assignment). If what is published differs, a signer that names the precompile keeps working through its fallback
+> verifier but never uses the precompile, and `precompileInput` has to change (which gives a new singleton, factory
+> and signer addresses). **A signer with a precompile and no fallback verifier is unusable until the precompile
+> exists with exactly this interface**, and a precompile address is only safe to name if nothing else can come to
+> live there on the chains the signer is used on.
+
+### What is signed
+
+leanSPHINCS signs messages of exactly 36 bytes, 4 more than the hash a Safe asks its owners to sign. The signer
+verifies the signature over
+
+```
+hash (32 bytes) || MESSAGE_DOMAIN (4 bytes)        MESSAGE_DOMAIN = bytes4(keccak256("SafeLeanSphincsSigner")) = 0x2ee407d5
+```
+
+so a signature made for a Safe signer is not a valid signature of the same key over a 36-byte message of another
+protocol. The Safe's hash already commits to the chain and to the Safe.
+
+> [!NOTE]
+> **The message is a 256-bit hash, not a 288-bit one.** leanSPHINCS takes 36-byte messages so that the message can
+> be a 288-bit hash of what is signed, whose collision resistance (144 bits) matches the scheme's 143-bit security
+> ([ethereum/lean-sphincs#63](https://github.com/ethereum/lean-sphincs/issues/63)). ERC-1271 hands a signer only the
+> Safe's 32-byte Keccak-256 hash, and the 4 bytes added here are a constant, so they add no collision resistance: an
+> attacker who can choose what the key signs is bounded by the collisions of that hash, 128 bits, as for every other
+> owner of a Safe. Forging a signature for a hash the key has not signed remains at the scheme's level. Closing the
+> gap would take a 36-byte hash from the account itself, which neither the Safe nor ERC-1271 provides.
+
+### Limits of a key
+
+A leanSPHINCS key is stateless but must not sign more than 340,000 messages (the *standard* profile) or 32,610,000
+(the *automated* profile, with slower key generation and signing); the profile changes the public key. See the
+[upstream parameters](https://github.com/ethereum/lean-sphincs#parameters).
+
+## Gas
+
+Measured by the tests (`forge test -vv`), warm accounts, execution only:
+
+| Call                                                                     | Gas     |
+| ------------------------------------------------------------------------ | ------- |
+| `LeanSphincs.verify` (upstream bound)                                    | ≤ 82,988 |
+| `isValidSignature(bytes32,bytes)` on a signer proxy, fallback verifier   | 85,685  |
+| `Safe.execTransaction` (Safe 1.5.0, one leanSPHINCS owner, ETH transfer) | 174,591 |
+
+The calldata of the 5646-byte signature costs far more than its verification: about 90,000 gas at 16 gas a byte,
+and more under a calldata floor price.
+
+## The verifier
+
+`contracts/verifiers/LeanSphincs.sol` is `evm/src/LeanSphincs.sol` of
+[ethereum/lean-sphincs](https://github.com/ethereum/lean-sphincs) at commit
+`514b9d765aa0231e5d645fab014c06ebc7451e11`, byte for byte (SHA-256
+`b81c98d5bfe1ce778a52485ce62ae4b9b3b777c2780b799d34b3892286e5fa32`, the `verifier_sha256` of upstream's `evm/gas.json`).
+`foundry.toml` uses upstream's compiler settings (solc 0.8.39, IR pipeline, 1,000,000 optimizer runs, Cancun), so it
+builds to the bytecode upstream measures. It is generated code under `MIT OR Apache-2.0`: do not edit it, replace it.
+
+## Development
+
+Requires [Foundry](https://getfoundry.sh).
+
+```sh
+git submodule update --init   # forge-std
+forge test -vv
+forge script script/Deploy.s.sol --rpc-url <url> --broadcast   # the verifier and the factory, with CREATE2
+```
+
+The tests cover the factory, the proxy's forwarding of the configuration, both ERC-1271 entry points, rejection of
+tampered signatures, messages and keys, misbehaving verifiers, the precompile (a stand-in contract with the presumed
+interface, put at an arbitrary address) with and without a fallback, and a Safe 1.5.0 that executes a transaction
+signed with leanSPHINCS. The Safe is deployed from its official build (`test/fixtures/safe-1.5.0.json`, the creation
+code of `Safe` and `SafeProxy` from the npm package `@safe-global/safe-smart-account@1.5.0`, the code of the canonical
+deployment), so the tests do not depend on how the Safe's sources compile with this project's compiler settings.
+
+### Signing
+
+`script/sign.py` signs a 32-byte hash for a signer with upstream's Python reference signer (`script/sphincs.py`,
+unchanged). It is for tests: it is not constant time and takes the secret seed on the command line.
+
+```sh
+pip install pycryptodome      # optional: seconds instead of minutes
+python3 script/sign.py --seed 0x<32 bytes>                        # the public key: publicSeed and root
+python3 script/sign.py --seed 0x<32 bytes> --hash 0x<32 bytes>    # and a signature of the hash
+```
+
+The fixtures in `test/fixtures` are made with it, with the seed `0x5a…5a`: `message.json` signs
+`keccak256("Safe leanSPHINCS signer test message")` and `safeTransaction.json` the hash of the Safe transaction of
+the test, which prints the hash to sign if the fixture is stale.
+
+## Not included
+
+Relative to the passkey module: no `SafeWebAuthnSharedSigner` counterpart (a single shared signer whose configuration
+lives in the Safe's storage, for ERC-4337 account deployment), and no Hardhat / TypeScript tooling.
+
+## License
+
+The signer contracts derive from the Safe passkey module and are `LGPL-3.0-only`. The verifier and the reference
+signer are upstream's, `MIT OR Apache-2.0`.

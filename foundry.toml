@@ -1,0 +1,19 @@
+[profile.default]
+src = "contracts"
+test = "test"
+script = "script"
+out = "build/out"
+cache_path = "build/cache"
+libs = ["lib"]
+# The compiler settings are the ones the leanSPHINCS verifier is generated and gas-measured with upstream
+# (ethereum/lean-sphincs, evm/foundry.toml), so `contracts/verifiers/LeanSphincs.sol` builds to the same bytecode.
+solc = "0.8.39"
+optimizer = true
+optimizer_runs = 1000000
+via_ir = true
+evm_version = "cancun"
+fs_permissions = [{ access = "read", path = "./test/fixtures" }]
+
+[fmt]
+line_length = 140
+ignore = ["contracts/verifiers/LeanSphincs.sol"]
