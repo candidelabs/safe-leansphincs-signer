@@ -155,8 +155,33 @@ Requires [Foundry](https://getfoundry.sh).
 ```sh
 git submodule update --init   # forge-std
 forge test -vv
-forge script script/Deploy.s.sol --rpc-url <url> --broadcast   # the verifier and the factory, with CREATE2
 ```
+
+### Deployment
+
+`script/Deploy.s.sol` deploys the verifier, the signer factory (which creates the singleton) and the shared signer,
+each with CREATE2 through the deterministic deployment proxy (`0x4e59b44847b379578588920cA78FbF26c0B4956C`), so
+that their addresses are the same on every chain. A contract that is already at its address on the chain is skipped:
+the script can be run again. The values it takes are described in [`.env.example`](.env.example):
+
+```sh
+cp .env.example .env    # and fill it in
+source .env
+forge script script/Deploy.s.sol --rpc-url $RPC_URL                                          # a dry run: the addresses
+forge script script/Deploy.s.sol --rpc-url $RPC_URL --private-key $PRIVATE_KEY --broadcast \
+    --verify --etherscan-api-key $ETHERSCAN_API_KEY
+```
+
+With the zero salt and this build (the compiler settings of `foundry.toml`):
+
+| Contract                         | Address                                      |
+| -------------------------------- | -------------------------------------------- |
+| `LeanSphincs`                    | `0x315d9f3663Cd6780e12e0bB9E833A389BF3a29Ec` |
+| `SafeLeanSphincsSignerFactory`   | `0x9C69DC3dA419A203D995fF64f907282970A3296c` |
+| `SafeLeanSphincsSignerSingleton` | `0xb3139C94787C795D9d2603f1ebc1Bd2041eD1A38` |
+| `SafeLeanSphincsSharedSigner`    | `0x89DCC3a449be536344bAcF8396f43410DCe5AAdC` |
+
+The addresses change with any change of the contracts or of the compiler settings: the dry run prints the current ones.
 
 ### Tests
 
