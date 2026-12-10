@@ -59,7 +59,8 @@ safe.setup(owners, 1, address(sharedSigner), abi.encodeCall(sharedSigner.configu
   instances of the shared signer (each has its own slots).
 - `configure` can be called again, by a Safe transaction that `DELEGATECALL`s it, to rotate the key: a key must not
   sign more than its limit (below).
-- It is tested with a Safe 1.5.0, not through an EntryPoint or against a bundler's validation rules.
+- It is tested through the EntryPoint v0.7 with the Safe4337Module v0.3.0, a Safe 1.5.0 created by its first user
+  operation included; not against a bundler's validation rules (ERC-7562).
 
 ### The precompile (presumed)
 
@@ -117,14 +118,16 @@ A leanSPHINCS key is stateless but must not sign more than 340,000 messages (the
 
 ## Gas
 
-Measured by the tests (`forge test -vv`), warm accounts, execution only:
+Measured by `test/GasBenchmarking.t.sol` (`forge test --match-contract GasBenchmarking -vv`), warm accounts,
+execution only:
 
 | Call                                                                     | Gas     |
 | ------------------------------------------------------------------------ | ------- |
 | `LeanSphincs.verify` (upstream bound)                                    | ≤ 82,988 |
-| `isValidSignature(bytes32,bytes)` on a signer proxy, fallback verifier   | 85,685  |
-| `Safe.execTransaction` (Safe 1.5.0, one leanSPHINCS owner, ETH transfer) | 174,591 |
-| the same, the owner being the shared signer                              | 170,622 |
+| `isValidSignature(bytes32,bytes)` on a signer proxy, fallback verifier   | 85,866  |
+| the same on the shared signer                                            | 87,018  |
+| `createSigner`                                                           | 98,104  |
+| `Safe.execTransaction` (Safe 1.5.0, one leanSPHINCS owner, ETH transfer) | 174,935 |
 
 The calldata of the 5646-byte signature costs far more than its verification: about 90,000 gas at 16 gas a byte,
 and more under a calldata floor price.
@@ -148,12 +151,35 @@ forge test -vv
 forge script script/Deploy.s.sol --rpc-url <url> --broadcast   # the verifier and the factory, with CREATE2
 ```
 
-The tests cover the factory, the proxy's forwarding of the configuration, both ERC-1271 entry points, rejection of
-tampered signatures, messages and keys, misbehaving verifiers, the shared signer, the precompile (a stand-in contract with the presumed
-interface, put at an arbitrary address) with and without a fallback, and a Safe 1.5.0 that executes a transaction
-signed with leanSPHINCS. The Safe is deployed from its official build (`test/fixtures/safe-1.5.0.json`, the creation
-code of `Safe` and `SafeProxy` from the npm package `@safe-global/safe-smart-account@1.5.0`, the code of the canonical
-deployment), so the tests do not depend on how the Safe's sources compile with this project's compiler settings.
+### Tests
+
+The suite follows the one of the passkey module, in Foundry:
+
+| Tests                                             | What                                                                                                         |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `test/SafeLeanSphincsSigner.t.sol`                | The factory, the signer proxy, both ERC-1271 entry points, misbehaving verifiers, the presumed precompile.   |
+| `test/SafeLeanSphincsSharedSigner.t.sol`          | The shared signer: its configuration in the Safe's storage, `configure`, verification.                       |
+| `test/libraries/LeanSphincsLib.t.sol`             | The library: every configuration of the verifiers, the input of the precompile.                              |
+| `test/4337/Safe4337Module.t.sol`                  | User operations of new and existing Safes, through the EntryPoint, for both kinds of signer.                 |
+| `test/userstories/*.t.sol`                        | Creating a Safe, Safe transactions, user operations, a paymaster, rotating the owner, the deterministic addresses of signers and Safes, offchain verification. |
+| `test/GasBenchmarking.t.sol`                      | The gas of creating a signer, of verifying, of a Safe transaction and of user operations.                    |
+| `test/LeanSphincsSigner.t.sol`                    | The signer of the tests itself, against the reference verifier.                                              |
+
+**The tests sign in Solidity.** `test/utils/LeanSphincsSigner.sol` is a leanSPHINCS signer that runs in the test
+EVM, the counterpart of the passkey module's WebAuthn shim, so that a test signs whatever hash it comes to (some 45
+million gas a signature, which is nothing but a measure of the work: some 80 ms, and no chain is involved). Its
+signatures are leanSPHINCS signatures, accepted by the reference verifier; its keys are not the reference signer's
+for the same seed (it derives its secrets with Keccak-256 and keeps 2^5 leaves of the top tree). It is for tests only.
+
+**The other contracts are official builds.** The Safe 1.5.0 contracts, the EntryPoint v0.7, the Safe4337Module
+v0.3.0 and the `VerifyingPaymaster` sample are deployed from the creation code of their npm packages
+(`test/fixtures/safe-1.5.0.json` from `@safe-global/safe-smart-account@1.5.0`, `test/fixtures/erc4337.json` from
+`@account-abstraction/contracts@0.7.0` and `@safe-global/safe-4337@0.3.0`), so the tests do not depend on how those
+sources compile with this project's compiler settings.
+
+**What the tests do not check:** the validation rules that a bundler enforces on a user operation (ERC-7562: the
+opcodes and the storage its validation may use). The passkey module checks those with a local bundler; here the
+operations only go through the EntryPoint.
 
 ### Signing
 
@@ -166,13 +192,13 @@ python3 script/sign.py --seed 0x<32 bytes>                        # the public k
 python3 script/sign.py --seed 0x<32 bytes> --hash 0x<32 bytes>    # and a signature of the hash
 ```
 
-The fixtures in `test/fixtures` are made with it, with the seed `0x5a…5a`: `message.json` signs
-`keccak256("Safe leanSPHINCS signer test message")` and `safeTransaction.json` the hash of the Safe transaction of
-the test, which prints the hash to sign if the fixture is stale.
+Two fixtures in `test/fixtures` are made with it, with the seed `0x5a…5a`, so that some tests verify signatures of
+the reference signer: `message.json` signs `keccak256("Safe leanSPHINCS signer test message")` and
+`safeTransaction.json` the hash of a Safe transaction (the test prints the hash to sign if the fixture is stale).
 
 ## Not included
 
-Relative to the passkey module: no Hardhat / TypeScript tooling, and no tests through an ERC-4337 EntryPoint.
+Relative to the passkey module: no Hardhat / TypeScript tooling, and no tests against a local bundler.
 
 ## License
 

@@ -12,7 +12,12 @@ optimizer = true
 optimizer_runs = 1000000
 via_ir = true
 evm_version = "cancun"
+# the tests sign with a leanSPHINCS signer in Solidity (test/utils/LeanSphincsSigner.sol), some 100 million gas a signature
+gas_limit = "18446744073709551615"
 fs_permissions = [{ access = "read", path = "./test/fixtures" }]
+
+[fuzz]
+runs = 256
 
 [fmt]
 line_length = 140
