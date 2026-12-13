@@ -257,6 +257,11 @@ the reference signer: `message.json` signs `keccak256("Safe leanSPHINCS signer t
 Relative to the passkey module: no Hardhat / TypeScript tooling (the tests are Foundry's, and a shell script for the
 local bundler).
 
+## Acknowledgements
+
+- **[lean-sphincs](https://github.com/ethereum/lean-sphincs)**, of the Ethereum Foundation: the leanSPHINCS scheme and its Solidity verifier.
+- **The [Safe passkey module](https://github.com/safe-fndn/safe-modules/tree/main/modules/passkey)**, of Safe: the signer proxy, singleton, factory and shared signer that these contracts follow.
+
 ## License
 
 The signer contracts derive from the Safe passkey module and are `LGPL-3.0-only`. The verifier and the reference
